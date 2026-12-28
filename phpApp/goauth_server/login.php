@@ -27,6 +27,19 @@ $session = jscode2session($jscode);
 $ret = json_decode($session, true);
 $sessionKey = $ret['session_key'];
 
+// info_log("sessionKey:" . $sessionKey);
 $ret = decryptUserData($iv, $encryptedData, $sessionKey);
 
-echo json_encode($ret);
+// info_log("decryptUserData:" . print_r($ret, true));
+// 1. 用户信息存到临时区域
+$key = bin2hex(random_bytes(16));
+apcu_store($key, $ret, 60);
+// 2. 返回与临时区域关联的key
+// 3. verify中使用key去找userInfo
+echo json_encode(array(
+  'code' => 200,
+  'data' => array(
+    'openid' => $key,
+    'unionid' => $key
+  )
+));
