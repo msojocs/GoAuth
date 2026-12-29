@@ -1,3 +1,0 @@
-<?php
-
-header("goauth: ok");

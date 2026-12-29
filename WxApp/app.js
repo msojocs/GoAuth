@@ -5,10 +5,5 @@ App({
     var logs = wx.getStorageSync('logs') || []
     logs.unshift(Date.now())
     wx.setStorageSync('logs', logs)
-  },
-  globalData: {
-    userInfo: null,
-    jscode: null,
-    str: null
   }
 })

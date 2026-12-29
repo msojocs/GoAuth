@@ -1,104 +1,67 @@
 <?php
-class WeChat_MiNi
-{
-    //小程序 APP_ID
-    private $appId = "";
-    //小程序 APP_Secret
-    private $appSecret = "";
-    private $accessToken = "";
-
-    /**
-     * 构造函数
-     * 需要引入config/config.php
-     */
-    public function __construct() {
-        $this->appId = APP_ID;
-        $this->appSecret = APP_SECRET;
-    }
-
-    /**
-     * 取得AccessToken 并赋值给私有成员$accessToken
-     */
-    public function getAccessToken() {
-        $url = "https://api.weixin.qq.com/cgi-bin/token";
-        //参数
-        $param['grant_type'] = "client_credential";
-        $param['appid'] = $this->appId;
-        $param['secret'] = $this->appSecret;
-
-        $param = http_build_query($param);
-
-        $url = $url . '?' . $param;
-
-        $ret = $this->getUrl($url);
-        $ret = json_decode($ret, true);
-        $this->accessToken = $ret['access_token'];
-
-        return;
-    }
-
-    /**
-     * 生成小程序码，可接受页面参数较短，生成个数不受限
-     * @param $str string 小程序内含的参数值
-     * 
-     * @return $ret array 成功返回含小程序码的数组，失败返回含失败原因数组
-     */
-    public function codeGetUnlimited($str) {
-        $url = "https://api.weixin.qq.com/wxa/getwxacodeunlimit?access_token=" . $this->accessToken;
-
-        //构造参数
-        $param = "{\"scene\": \"$str\"}";
-
-        $ret = $this->postUrl($url, $param);
-        if (is_null(json_decode($ret))) {
-            //非json数据   有数据流  json_decode($codeinfo)返回值为 null
-            $type = getimagesizefromstring($ret)['mime']; //获取二进制流图片格式
-            $base64String = 'data:' . $type . ';base64,' . base64_encode($ret);
-            
-            $ret = array(
-                "code" => 200,
-                "qrcode" => $base64String
-                );
-        } else {
-            //是json数据
-            $ret = json_decode($ret, true);
+class WeChat_MiNi {
+    public function getOpenId($code) {
+        $response = $this->request('https://api.weixin.qq.com/sns/jscode2session', array(
+            'appid' => APP_ID,
+            'secret' => APP_SECRET,
+            'js_code' => $code,
+            'grant_type' => 'authorization_code',
+        ));
+        $identity = $response !== null ? json_decode($response, true) : null;
+        if (!is_array($identity) || !empty($identity['errcode'])) {
+            return null;
         }
-        return $ret;
+        return $identity['openid'] ?? null;
     }
 
-    /**
-     * CURL GET
-     * @param $url string 网页链接
-     * 
-     * @return $data string GET请求结果 
-     */
-    private function getUrl($url) {
-        $ch = curl_init($url);
-        $headers[] = null;
-        curl_setopt($ch, CURLOPT_HTTPHEADER,$headers);
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, 1);
-        curl_setopt($ch, CURLOPT_TIMEOUT, 5);
-        $data = curl_exec($ch);
-        curl_close($ch);
-        return $data;
+    public function codeGetUnlimited($scene) {
+        $response = $this->request('https://api.weixin.qq.com/cgi-bin/token', array(
+            'appid' => APP_ID,
+            'secret' => APP_SECRET,
+            'grant_type' => 'client_credential',
+        ));
+        $token = $response !== null ? json_decode($response, true) : null;
+        if (empty($token['access_token']) || !is_string($token['access_token'])) {
+            return null;
+        }
+
+        $image = $this->request('https://api.weixin.qq.com/wxa/getwxacodeunlimit', array(
+            'access_token' => $token['access_token'],
+        ), json_encode(array('scene' => $scene)));
+        if ($image === null || strlen($image) > 1048576) {
+            return null;
+        }
+        if (strncmp($image, "\x89PNG\r\n\x1a\n", 8) === 0) {
+            $mime = 'image/png';
+        } elseif (strncmp($image, "\xff\xd8\xff", 3) === 0) {
+            $mime = 'image/jpeg';
+        } else {
+            return null;
+        }
+        return 'data:' . $mime . ';base64,' . base64_encode($image);
     }
 
-    /**
-     * CURL POST
-     * @param $url string 网页链接
-     * @param $data jsonString POST数据
-     * 
-     * @return $data string POST请求结果
-     */
-    private function postUrl($url,$data) {
-        $ch = curl_init ();
-        curl_setopt ($ch, CURLOPT_RETURNTRANSFER, TRUE);
-        curl_setopt ($ch, CURLOPT_POST, TRUE);
-        curl_setopt ($ch, CURLOPT_POSTFIELDS, $data);
-        curl_setopt ($ch, CURLOPT_URL, $url);
-        curl_setopt ($ch, CURLOPT_SSL_VERIFYPEER, TRUE);
-        $ret = curl_exec ($ch);
-        curl_close ($ch);
-        return $ret;
+    private function request($url, $query, $body = null) {
+        if (APP_ID === '' || APP_SECRET === '') {
+            return null;
+        }
+        $handle = curl_init($url . '?' . http_build_query($query, '', '&', PHP_QUERY_RFC3986));
+        curl_setopt_array($handle, array(
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_CONNECTTIMEOUT => 3,
+            CURLOPT_TIMEOUT => 6,
+            CURLOPT_SSL_VERIFYPEER => true,
+            CURLOPT_SSL_VERIFYHOST => 2,
+            CURLOPT_FOLLOWLOCATION => false,
+        ));
+        if ($body !== null) {
+            curl_setopt($handle, CURLOPT_POST, true);
+            curl_setopt($handle, CURLOPT_POSTFIELDS, $body);
+            curl_setopt($handle, CURLOPT_HTTPHEADER, array('Content-Type: application/json'));
+        }
+        $response = curl_exec($handle);
+        $status = curl_getinfo($handle, CURLINFO_HTTP_CODE);
+        curl_close($handle);
+        return $status === 200 && is_string($response) ? $response : null;
     }
 }
